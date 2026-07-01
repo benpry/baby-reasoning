@@ -121,12 +121,18 @@ class HierarchicalTask(Task):
         return " " + choice
 
     def score(self, response: ModelResponse, stimulus: Stimulus) -> bool:
-        # check only the first character of the response
-        return response.text.strip()[0] == stimulus.expected.strip()
+        stripped = response.text.strip()
+        if not stripped:
+            return False
+        return stripped[0] == stimulus.expected.strip()
 
     def build_prompt(self, stimulus: Stimulus, n_examples: int) -> str:
-        if n_examples > 0 and stimulus.few_shot_examples:
-            examples = stimulus.few_shot_examples[:n_examples]
+        if n_examples > 0:
+            examples = list(stimulus.few_shot_examples[:n_examples])
+            n_extra = n_examples - len(examples)
+            if n_extra > 0:
+                _, extra = _make_query_and_examples(True, True, n_extra)
+                examples.extend(extra)
             lines = [f"{q} {a}" for q, a in examples]
             lines.append(stimulus.query)
             return "\n".join(lines)

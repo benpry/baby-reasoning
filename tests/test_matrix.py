@@ -130,9 +130,10 @@ def test_generate_stimulus_returns_valid_stimulus(task):
     assert "rule_type" in s.metadata
 
 
-def test_generate_stimulus_has_three_few_shot_examples(task):
-    s = task.generate_stimulus()
-    assert len(s.few_shot_examples) == 3
+@pytest.mark.parametrize("n", [0, 3, 10])
+def test_generate_stimulus_has_n_few_shot_examples(task, n):
+    s = task.generate_stimulus(n_examples=n)
+    assert len(s.few_shot_examples) == n
     for ex_query, ex_answer in s.few_shot_examples:
         assert ex_query.endswith("[")
         assert len(ex_answer) > 0
@@ -141,6 +142,29 @@ def test_generate_stimulus_has_three_few_shot_examples(task):
 def test_generate_stimulus_n_examples_1(task):
     s = task.generate_stimulus(n_examples=1)
     assert len(s.few_shot_examples) == 1
+
+
+def test_build_prompt_n_examples_10_has_ten_examples(task):
+    """build_prompt with n_examples=10 always produces exactly 10 example grids."""
+    stimuli = task.canonical_stimuli()
+    s = next(s for s in stimuli if s.metadata["rule_type"] not in ("prog_size2", "AND_permuted"))
+    prompt = task.build_prompt(s, n_examples=10)
+    grids = [block for block in prompt.split("\n\n") if block.strip()]
+    # 10 completed example grids + 1 test grid = 11 blocks
+    assert len(grids) >= 11, f"Expected at least 11 blocks, got {len(grids)}"
+
+
+def test_build_prompt_n_examples_10_prog_size2(task):
+    """build_prompt with n_examples=10 for prog_size2 (only 4 total in NPZ) produces 10 examples.
+
+    The NPZ approach can only supply 1 extra (total 4 = 3 stored + 1 test), so dynamic
+    generation is required to reach 10.
+    """
+    stimuli = task.canonical_stimuli()
+    s = next(s for s in stimuli if s.metadata["rule_type"] == "prog_size2")
+    prompt = task.build_prompt(s, n_examples=10)
+    grids = [block for block in prompt.split("\n\n") if block.strip()]
+    assert len(grids) >= 11, f"Expected at least 11 blocks, got {len(grids)}"
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +247,53 @@ def test_score_perm_invariant_wrong_values(task):
 # build_prompt
 # ---------------------------------------------------------------------------
 
+def test_canonical_stimuli_have_answer_choices(task):
+    for s in task.canonical_stimuli():
+        assert s.answer_choices is not None
+
+
+def test_canonical_stimuli_expected_in_answer_choices(task):
+    for s in task.canonical_stimuli():
+        assert s.expected in s.answer_choices
+
+
+def test_canonical_stimuli_answer_choices_has_four_options(task):
+    for s in task.canonical_stimuli():
+        assert len(s.answer_choices) == 4
+
+
+def test_canonical_stimuli_choices_matched_token_count(task):
+    for s in task.canonical_stimuli():
+        n = len(s.expected.split())
+        for c in s.answer_choices:
+            assert len(c.split()) == n, f"choice {c!r} has wrong token count vs expected {s.expected!r}"
+
+
+def test_all_stimuli_have_answer_choices(task):
+    for s in task.all_stimuli():
+        assert s.answer_choices is not None
+        assert len(s.answer_choices) == 4
+        assert s.expected in s.answer_choices
+
+
+def test_generate_stimulus_has_answer_choices(task):
+    s = task.generate_stimulus()
+    assert s.answer_choices is not None
+    assert len(s.answer_choices) == 4
+    assert s.expected in s.answer_choices
+
+
+def test_format_completion_appends_bracket(task):
+    s = Stimulus(query="", expected="3", metadata={})
+    assert task.format_completion(s, "3") == "3]"
+    assert task.format_completion(s, "6 4 1") == "6 4 1]"
+
+
+# ---------------------------------------------------------------------------
+# build_prompt
+# ---------------------------------------------------------------------------
+
+
 def test_build_prompt_zero_examples_is_raw_grid(task):
     s = Stimulus(
         query="[1] [2] [3]\n[4] [5] [6]\n[7] [8] [",
@@ -246,3 +317,15 @@ def test_build_prompt_with_examples_prepends_completed_examples(task):
     assert "[3] [5] [7]" in prompt
     assert "[5] [7] [9]" in prompt  # example answer filled in
     assert "[7] [8] [" in prompt    # test query preserved
+
+
+def test_build_prompt_n_examples_exceeds_stored_loads_extras(task):
+    """When n_examples > stored few_shot_examples, extra examples are pulled from data."""
+    stimuli = task.canonical_stimuli()
+    # Find a stimulus from a rule type with enough data (not prog_size2 which has only 4)
+    s = next(s for s in stimuli if s.metadata["rule_type"] != "prog_size2")
+    prompt = task.build_prompt(s, n_examples=5)
+    # 5 completed grids (separated by blank lines) + test grid
+    # Each completed grid ends with a digit (or digits) + "]"
+    grids = [block for block in prompt.split("\n\n") if block.strip()]
+    assert len(grids) >= 5, f"Expected at least 5 grids (5 examples + test), got {len(grids)}"

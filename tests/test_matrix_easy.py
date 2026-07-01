@@ -125,9 +125,22 @@ def test_generate_stimulus_n_examples_1(task):
     assert len(s.few_shot_examples) == 1
 
 
-def test_generate_stimulus_default_has_three_few_shot_examples(task):
-    s = task.generate_stimulus()
-    assert len(s.few_shot_examples) == 3
+@pytest.mark.parametrize("n", [0, 3, 10])
+def test_generate_stimulus_has_n_few_shot_examples(task, n):
+    s = task.generate_stimulus(n_examples=n)
+    assert len(s.few_shot_examples) == n
+    for ex_query, ex_answer in s.few_shot_examples:
+        assert ex_query.endswith("[")
+        assert len(ex_answer) > 0
+
+
+def test_build_prompt_n_examples_exceeds_stored_generates_extras(task):
+    """When n_examples=10 but only 3 are stored, build_prompt generates fresh extras."""
+    stimuli = task.canonical_stimuli()
+    s = stimuli[0]
+    prompt = task.build_prompt(s, n_examples=10)
+    grids = [block for block in prompt.split("\n\n") if block.strip()]
+    assert len(grids) >= 11, f"Expected at least 11 blocks (10 examples + test), got {len(grids)}"
 
 
 # ---------------------------------------------------------------------------

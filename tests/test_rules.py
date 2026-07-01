@@ -128,6 +128,11 @@ def test_score_incorrect(task):
     assert task.score(ModelResponse(text="de"), s) is False
 
 
+def test_score_empty_response_is_false(task):
+    s = Stimulus(query="de ro", expected="ro", metadata={"rule": "ABB"})
+    assert task.score(ModelResponse(text=""), s) is False
+
+
 def test_format_completion_prepends_space(task):
     s = Stimulus(query="de ro", expected="ro", metadata={"rule": "ABB"})
     assert task.format_completion(s, "ro") == " ro"
@@ -178,3 +183,41 @@ def test_build_prompt_n_examples_1_shows_one_example(task):
     assert "ga ti ti" in prompt
     assert "li na na" not in prompt
     assert prompt.rstrip().endswith("de ro")
+
+
+def test_build_prompt_n_examples_exceeds_stored_generates_extras(task):
+    """When n_examples > stored few_shot_examples, extra examples are generated."""
+    s = Stimulus(
+        query="de ro",
+        expected="ro",
+        few_shot_examples=[("ga ti", "ti"), ("li na", "na")],
+        metadata={"rule": "ABB"},
+    )
+    prompt = task.build_prompt(s, n_examples=5)
+    lines = prompt.strip().split("\n")
+    # 5 example lines + 1 query line
+    assert len(lines) == 6
+    assert lines[-1] == "de ro"
+
+
+def test_build_prompt_extra_examples_follow_rule(task):
+    """Dynamically generated extra examples must follow the stimulus rule."""
+    for rule in ("ABA", "ABB"):
+        s = Stimulus(
+            query="de ro",
+            expected="ro" if rule == "ABB" else "de",
+            few_shot_examples=[],
+            metadata={"rule": rule},
+        )
+        prompt = task.build_prompt(s, n_examples=5)
+        lines = prompt.strip().split("\n")
+        assert len(lines) == 6, f"Expected 6 lines, got {len(lines)}"
+        # First 5 lines are examples, last is query
+        for line in lines[:-1]:
+            parts = line.split()
+            assert len(parts) == 3
+            a, b, ans = parts
+            if rule == "ABB":
+                assert ans == b
+            else:  # ABA
+                assert ans == a

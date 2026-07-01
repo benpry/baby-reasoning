@@ -49,6 +49,14 @@ def _answer_is_empty(choice) -> bool:
     return False
 
 
+def _random_distractor(n_tokens: int, exclude: set[str]) -> str:
+    """Generate a random distractor with n_tokens space-separated digits (0-9)."""
+    while True:
+        candidate = " ".join(str(random.randint(0, 9)) for _ in range(n_tokens))
+        if candidate not in exclude:
+            return candidate
+
+
 def _format_answer(choice) -> str:
     """Format an answer choice as space-separated integers, filtering -1 sentinels."""
     if isinstance(choice, np.ndarray):
@@ -99,6 +107,18 @@ class MatrixTask(Task):
         fs_indices = range(n - n_examples, n)
         query = _prob_to_query(prob)
         expected = _format_answer(answer_choices[correct_ind])
+        n_tokens = len(expected.split())
+        distractors = [
+            _format_answer(c)
+            for i, c in enumerate(answer_choices)
+            if i != correct_ind and len(_format_answer(c).split()) == n_tokens
+        ][:3]
+        seen = {expected} | set(distractors)
+        while len(distractors) < 3:
+            d = _random_distractor(n_tokens, seen)
+            distractors.append(d)
+            seen.add(d)
+        choices = distractors + [expected]
         examples = [
             (
                 _prob_to_query(fs_data["prob"][i]),
@@ -113,6 +133,7 @@ class MatrixTask(Task):
             expected=expected,
             few_shot_examples=examples,
             metadata={"rule_type": rule_type, "perm_invariant": bool(perm_invariant)},
+            answer_choices=choices,
         )
 
     def canonical_stimuli(self) -> list[Stimulus]:
@@ -162,36 +183,43 @@ class MatrixTask(Task):
         return stimuli
 
     def generate_stimulus(self, n_examples: int = _DEFAULT_N_EXAMPLES) -> Stimulus:
-        all_problems = self._load()
-        # Exclude types where every problem in the test range has an empty correct answer
-        # (e.g. AND_permuted: all 100 correct answers are the empty intersection set).
-        valid_types = [
-            rt
-            for rt, d in all_problems.items()
-            if any(
-                not _answer_is_empty(d["answer_choices"][i][int(d["correct_ind"][i])])
-                for i in range(len(d["prob"]) - n_examples)
-            )
-        ]
+        from baby_reasoning.tasks import matrix_gen
+
+        # Exclude AND_permuted: its correct answer is always the empty set.
+        valid_types = [rt for rt in matrix_gen.RULE_TYPES if rt != "AND_permuted"]
         rule_type = random.choice(valid_types)
-        data = all_problems[rule_type]
-        n_test = len(data["prob"]) - n_examples
-        # Sample until we find a problem with a non-empty correct answer
-        indices = list(range(n_test))
-        random.shuffle(indices)
-        for idx in indices:
-            correct = data["answer_choices"][idx][int(data["correct_ind"][idx])]
-            if not _answer_is_empty(correct):
-                break
-        return self._make_stimulus(
-            data["prob"][idx],
-            data["answer_choices"][idx],
-            int(data["correct_ind"][idx]),
-            rule_type,
-            data["perm_invariant"],
-            data,
-            n_examples=n_examples,
+        perm_invariant = matrix_gen.PERM_INVARIANT[rule_type]
+        # Generate n_examples + 1 problems: last is the test, rest are few-shot.
+        problems = matrix_gen.generate_n_problems(rule_type, n_examples + 1)
+        fs_problems = problems[:n_examples]
+        prob, answer_choices, correct_ind, _ = problems[-1]
+        query = _prob_to_query(prob)
+        expected = _format_answer(answer_choices[correct_ind])
+        n_tokens = len(expected.split())
+        distractors = [
+            _format_answer(c)
+            for i, c in enumerate(answer_choices)
+            if i != correct_ind and len(_format_answer(c).split()) == n_tokens
+        ][:3]
+        seen = {expected} | set(distractors)
+        while len(distractors) < 3:
+            d = _random_distractor(n_tokens, seen)
+            distractors.append(d)
+            seen.add(d)
+        examples = [
+            (_prob_to_query(p), _format_answer(cs[ci]))
+            for p, cs, ci, _ in fs_problems
+        ]
+        return Stimulus(
+            query=query,
+            expected=expected,
+            few_shot_examples=examples,
+            metadata={"rule_type": rule_type, "perm_invariant": perm_invariant},
+            answer_choices=distractors + [expected],
         )
+
+    def format_completion(self, stimulus: Stimulus, choice: str) -> str:
+        return choice + "]"
 
     def score(self, response: ModelResponse, stimulus: Stimulus) -> bool:
         # Extract just the first cell content (before the closing ])
@@ -207,11 +235,22 @@ class MatrixTask(Task):
         n_examples=0: the raw grid ending with ``[`` (following Webb et al. 2023).
         n_examples>0: completed example grids (answer filled in) prepended, then
         the test grid ending with ``[``.
+
+        When n_examples exceeds the stored few_shot_examples, additional examples
+        are loaded from the data for the same rule type.
         """
-        if n_examples > 0 and stimulus.few_shot_examples:
-            examples = stimulus.few_shot_examples[:n_examples]
+        if n_examples > 0:
+            examples = list(stimulus.few_shot_examples[:n_examples])
+            n_extra = n_examples - len(examples)
+            if n_extra > 0:
+                rule_type = stimulus.metadata.get("rule_type")
+                if rule_type is not None and rule_type != "AND_permuted":
+                    from baby_reasoning.tasks import matrix_gen
+                    for prob, choices, ci, _ in matrix_gen.generate_n_problems(rule_type, n_extra):
+                        if not _answer_is_empty(choices[ci]):
+                            examples.append((_prob_to_query(prob), _format_answer(choices[ci])))
             parts = []
-            for ex_query, ex_answer in examples:
+            for ex_query, ex_answer in examples[:n_examples]:
                 # Fill in the answer to create a complete grid as context
                 parts.append(ex_query + ex_answer + "]")
                 parts.append("")

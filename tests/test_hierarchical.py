@@ -123,6 +123,11 @@ def test_score_incorrect(task):
     assert task.score(ModelResponse(text="0"), s) is False
 
 
+def test_score_empty_response_is_false(task):
+    s = Stimulus(query="AABB", expected="1")
+    assert task.score(ModelResponse(text=""), s) is False
+
+
 def test_format_completion_prepends_space(task):
     s = Stimulus(query="AABB", expected="1")
     assert task.format_completion(s, "0") == " 0"
@@ -182,3 +187,36 @@ def test_build_prompt_n_examples_1_shows_one_example(task):
     assert "CCDD 1" in prompt
     assert "EFGH" not in prompt
     assert prompt.rstrip().endswith("AABB")
+
+
+def test_build_prompt_n_examples_exceeds_stored_generates_extras(task):
+    """When n_examples > stored few_shot_examples, extra examples are generated."""
+    s = Stimulus(
+        query="AABB",
+        expected="1",
+        few_shot_examples=[("CCDD", "1"), ("EFGH", "0")],
+    )
+    prompt = task.build_prompt(s, n_examples=5)
+    lines = prompt.strip().split("\n")
+    # 5 example lines + 1 query line
+    assert len(lines) == 6
+    assert lines[-1] == "AABB"
+
+
+def test_build_prompt_extra_examples_have_valid_format(task):
+    """Dynamically generated extra examples must be valid 4-letter + label pairs."""
+    s = Stimulus(
+        query="AABB",
+        expected="1",
+        few_shot_examples=[],
+        metadata={},
+    )
+    prompt = task.build_prompt(s, n_examples=5)
+    lines = prompt.strip().split("\n")
+    assert len(lines) == 6, f"Expected 6 lines, got {len(lines)}"
+    for line in lines[:-1]:
+        parts = line.split()
+        assert len(parts) == 2
+        pair, label = parts
+        assert len(pair) == 4 and pair.isalpha() and pair.isupper()
+        assert label in ("0", "1")

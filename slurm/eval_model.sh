@@ -2,11 +2,12 @@
 #SBATCH --job-name=baby-reasoning
 #SBATCH --account=cocoflops
 #SBATCH --partition=cocoflops
-#SBATCH --nodelist=cocoflops2
+#SBATCH --nodelist=cocoflops1,cocoflops2
+#SBATCH --nodes=1
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=48G
-#SBATCH --time=04:00:00
+#SBATCH --time=12:00:00
 #SBATCH --array=0-8
 #SBATCH --output=slurm/logs/%A_%a.out
 #SBATCH --error=slurm/logs/%A_%a.err
@@ -57,6 +58,8 @@ python -m vllm.entrypoints.openai.api_server \
   --model "$MODEL" \
   --port "$PORT" &
 VLLM_PID=$!
+
+
 
 # --- Wait for server readiness (up to 10 minutes) ---
 MAX_WAIT=600

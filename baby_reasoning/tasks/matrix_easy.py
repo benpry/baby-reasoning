@@ -111,13 +111,26 @@ class MatrixEasyTask(Task):
         return stimuli
 
     def generate_stimulus(self, n_examples: int = _DEFAULT_N_EXAMPLES) -> Stimulus:
-        by_type = _load()
-        task_type = random.choice(list(by_type.keys()))
-        tasks = by_type[task_type]
-        test_tasks = tasks[:-_DEFAULT_N_EXAMPLES]
-        fs_pool = tasks[-_DEFAULT_N_EXAMPLES:]
-        task = random.choice(test_tasks)
-        return _make_stimulus(task, fs_pool, n_examples)
+        from baby_reasoning.tasks import matrix_easy_gen
+
+        task_type = random.choice(matrix_easy_gen.TASK_TYPES)
+        perm_invariant = matrix_easy_gen.PERM_INVARIANT[task_type]
+        problems = [matrix_easy_gen.generate_single_problem(task_type) for _ in range(n_examples + 1)]
+        fs_problems = problems[:n_examples]
+        matrix, options, correct_idx, _ = problems[-1]
+        expected = _format_answer(options[correct_idx])
+        answer_choices = [_format_answer(opt) for opt in options]
+        examples = [
+            (_matrix_to_query(m), _format_answer(opts[ci]))
+            for m, opts, ci, _ in fs_problems
+        ]
+        return Stimulus(
+            query=_matrix_to_query(matrix),
+            expected=expected,
+            few_shot_examples=examples,
+            metadata={"task_type": task_type, "perm_invariant": perm_invariant},
+            answer_choices=answer_choices,
+        )
 
     def score(self, response: ModelResponse, stimulus: Stimulus) -> bool:
         text = response.text.split("]")[0].strip()
@@ -131,10 +144,20 @@ class MatrixEasyTask(Task):
         return choice + "]"
 
     def build_prompt(self, stimulus: Stimulus, n_examples: int) -> str:
-        if n_examples > 0 and stimulus.few_shot_examples:
-            examples = stimulus.few_shot_examples[:n_examples]
+        if n_examples > 0:
+            examples = list(stimulus.few_shot_examples[:n_examples])
+            n_extra = n_examples - len(examples)
+            if n_extra > 0:
+                task_type = stimulus.metadata.get("task_type")
+                if task_type is not None:
+                    from baby_reasoning.tasks import matrix_easy_gen
+                    for matrix, opts, ci, _ in [
+                        matrix_easy_gen.generate_single_problem(task_type)
+                        for _ in range(n_extra)
+                    ]:
+                        examples.append((_matrix_to_query(matrix), _format_answer(opts[ci])))
             parts = []
-            for ex_query, ex_answer in examples:
+            for ex_query, ex_answer in examples[:n_examples]:
                 parts.append(ex_query + ex_answer + "]")
                 parts.append("")
             parts.append(stimulus.query)

@@ -114,19 +114,27 @@ class RulesTask(Task):
         return " " + choice
 
     def score(self, response: ModelResponse, stimulus: Stimulus) -> bool:
-        # first for an exact match
-        if response.text.strip().lower() == stimulus.expected.strip().lower():
+        stripped = response.text.strip()
+        if not stripped:
+            return False
+        expected = stimulus.expected.strip().lower()
+        # first check for an exact match
+        if stripped.lower() == expected:
             return True
-        else:
-            # then split based on whitespace and check if the first part matches the expected
-            return (
-                response.text.strip().split()[0].lower()
-                == stimulus.expected.strip().lower()
-            )
+        # then check only the first whitespace-delimited token
+        return stripped.split()[0].lower() == expected
 
     def build_prompt(self, stimulus: Stimulus, n_examples: int) -> str:
-        if n_examples > 0 and stimulus.few_shot_examples:
-            examples = stimulus.few_shot_examples[:n_examples]
+        if n_examples > 0:
+            examples = list(stimulus.few_shot_examples[:n_examples])
+            n_extra = n_examples - len(examples)
+            if n_extra > 0:
+                rule = stimulus.metadata.get("rule", "ABB")
+                for _ in range(n_extra):
+                    pool = _SYLLABLES.copy()
+                    random.shuffle(pool)
+                    ea, eb, ex_ans = _make_triplet(pool[0], pool[1], rule)
+                    examples.append((f"{ea} {eb}", ex_ans))
             lines = [f"{q} {a}" for q, a in examples]
             lines.append(stimulus.query)
             return "\n".join(lines)

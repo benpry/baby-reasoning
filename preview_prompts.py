@@ -7,10 +7,11 @@ Usage:
     python preview_prompts.py --n_examples 0 3       # specific shot counts
     python preview_prompts.py --n 2                  # number of stimuli per task/shot combo
 """
+
 from __future__ import annotations
 
 import argparse
-import textwrap
+import random
 
 from baby_reasoning.cli import TASK_MAP
 
@@ -22,7 +23,7 @@ def _separator(char: str = "─", width: int = 72) -> str:
 def preview(task_names: list[str], n_examples_list: list[int], n_stimuli: int) -> None:
     for task_name in task_names:
         task = TASK_MAP[task_name]()
-        stimuli = task.canonical_stimuli()[:n_stimuli]
+        stimuli = random.sample(task.canonical_stimuli(), n_stimuli)
 
         for n_ex in n_examples_list:
             print(_separator("═"))
@@ -53,18 +54,30 @@ def preview(task_names: list[str], n_examples_list: list[int], n_stimuli: int) -
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
-        "--tasks", nargs="+", default=list(TASK_MAP),
-        choices=list(TASK_MAP), metavar="TASK",
+        "--tasks",
+        nargs="+",
+        default=list(TASK_MAP),
+        choices=list(TASK_MAP),
+        metavar="TASK",
         help=f"Tasks to preview. Choices: {', '.join(TASK_MAP)}. Default: all.",
     )
     parser.add_argument(
-        "--n_examples", nargs="+", type=int, default=[0, 3], metavar="N",
+        "--n_examples",
+        nargs="+",
+        type=int,
+        default=[0, 3],
+        metavar="N",
         help="Shot counts to show. Default: 0 3.",
     )
     parser.add_argument(
-        "--n", type=int, default=2, metavar="N",
+        "--n",
+        type=int,
+        default=2,
+        metavar="N",
         help="Number of stimuli to show per task/shot combo. Default: 2.",
     )
     args = parser.parse_args()
